@@ -1,0 +1,19 @@
+# Node / Web build outputs
+node_modules/
+dist/
+.astro/
+.vite/
+*.local
+.env
+.env.*
+
+# Blender autosave and backup files
+*.blend1
+*.blend2
+*.blend@
+*.blend[0-9]*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini

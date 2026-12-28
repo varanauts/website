@@ -1,0 +1,23 @@
+---
+---
+
+<main class="stage" id="stage">
+  <canvas id="ring-canvas-back" class="ring-layer ring-layer--back" aria-hidden="true"></canvas>
+  <h1 class="brand-title">Varanaut</h1>
+  <canvas id="ring-canvas-front" class="ring-layer ring-layer--front" aria-label="Spinning Andvaranaut gold ring"></canvas>
+</main>
+
+<script>
+  import { createRingScene } from '../scenes/RingScene.js';
+
+  const backCanvas = document.getElementById('ring-canvas-back') as HTMLCanvasElement | null;
+  const frontCanvas = document.getElementById('ring-canvas-front') as HTMLCanvasElement | null;
+  const stage = document.getElementById('stage');
+
+  if (backCanvas && frontCanvas && stage) {
+    const scene = createRingScene(backCanvas, frontCanvas, stage);
+    scene.start();
+
+    window.addEventListener('beforeunload', () => scene.dispose(), { once: true });
+  }
+</script>

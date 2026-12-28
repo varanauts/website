@@ -1,0 +1,20 @@
+{
+  "name": "varanaut-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist-serif": "^6.0.1",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "astro": "^7.3.8",
+    "cf": "^1.1.0"
+  }
+}
