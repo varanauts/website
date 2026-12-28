@@ -119,6 +119,7 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
   let disposed = false;
   let elapsed = 0;
   let currentPulse = 1.0;
+  let responsiveScale = 1.0;
   const clock = new THREE.Clock();
 
   function resize() {
@@ -129,6 +130,12 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
+
+    // Keep full size on desktop, scale down smoothly on portrait/mobile screens
+    const visHeight = 2 * 4.1 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const visWidth = visHeight * camera.aspect;
+    responsiveScale = Math.min(1, (visWidth * 0.68) / 2.01);
+    pivot.scale.setScalar(responsiveScale);
 
     const pw = webglCanvas.width;
     const ph = webglCanvas.height;
@@ -205,7 +212,7 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
 
     if (ring) {
       ring.rotation.y += delta * 0.65;
-      pivot.position.y = Math.sin(elapsed * 1.2) * 0.03;
+      pivot.position.y = Math.sin(elapsed * 1.2) * 0.03 * responsiveScale;
     }
 
     for (const m of ringMaterials) {
