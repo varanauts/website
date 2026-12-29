@@ -1,0 +1,130 @@
+---
+interface Props {
+  mode?: 'hero' | 'corner';
+}
+
+const { mode = 'hero' } = Astro.props;
+---
+
+<div
+  id="ring-stage"
+  class="ring-stage"
+  data-mode={mode}
+  transition:persist="ring-stage"
+>
+  <canvas
+    id="ring-canvas-back"
+    class="ring-layer ring-layer--back"
+    aria-hidden="true"
+  ></canvas>
+  <canvas
+    id="ring-canvas-front"
+    class="ring-layer ring-layer--front"
+    aria-label="Spinning Andvaranaut gold ring"
+  ></canvas>
+  <div id="ring-drag-surface" class="ring-drag-surface" aria-hidden="true"></div>
+  <a
+    href="/"
+    id="ring-home-link"
+    class="ring-home-link"
+    aria-label="Varanaut — Return home"
+    title="Home"
+  ></a>
+</div>
+
+<script>
+  import { createRingScene } from '../scenes/RingScene.js';
+
+  type RingMode = 'hero' | 'corner';
+  type RingSceneHandle = {
+    start: () => void;
+    stop: () => void;
+    dispose: () => void;
+    setMode: (mode: RingMode, options?: { animate?: boolean }) => void;
+    setHover: (hovered: boolean) => void;
+  };
+
+  declare global {
+    interface Window {
+      __varanautRingScene?: RingSceneHandle;
+      __varanautRingListenersBound?: boolean;
+    }
+  }
+
+  function getTargetMode(): RingMode {
+    return document.body?.dataset.ringMode === 'corner' ? 'corner' : 'hero';
+  }
+
+  function syncRingStage(animate = false) {
+    const stage = document.getElementById('ring-stage');
+    const scene = window.__varanautRingScene;
+    if (!stage) return;
+
+    const nextMode = getTargetMode();
+    stage.dataset.mode = nextMode;
+
+    if (scene) {
+      scene.setMode(nextMode, { animate });
+      if (nextMode === 'hero') {
+        scene.setHover(false);
+      }
+    }
+  }
+
+  function initRingStage() {
+    const backCanvas = document.getElementById('ring-canvas-back') as HTMLCanvasElement | null;
+    const frontCanvas = document.getElementById('ring-canvas-front') as HTMLCanvasElement | null;
+    const dragSurface = document.getElementById('ring-drag-surface');
+    const homeLink = document.getElementById('ring-home-link');
+    const stage = document.getElementById('ring-stage');
+
+    if (!backCanvas || !frontCanvas || !dragSurface || !stage) return;
+
+    if (!window.__varanautRingScene) {
+      const initialMode = getTargetMode();
+      stage.dataset.mode = initialMode;
+      const scene = createRingScene(
+        backCanvas,
+        frontCanvas,
+        dragSurface,
+        homeLink,
+        initialMode
+      );
+      scene.start();
+      window.__varanautRingScene = scene;
+
+      window.addEventListener(
+        'beforeunload',
+        () => {
+          window.__varanautRingScene?.dispose();
+          window.__varanautRingScene = undefined;
+        },
+        { once: true }
+      );
+    }
+
+    if (homeLink && !homeLink.dataset.hoverBound) {
+      homeLink.dataset.hoverBound = 'true';
+      homeLink.addEventListener('mouseenter', () => {
+        window.__varanautRingScene?.setHover(true);
+      });
+      homeLink.addEventListener('mouseleave', () => {
+        window.__varanautRingScene?.setHover(false);
+      });
+      homeLink.addEventListener('focus', () => {
+        window.__varanautRingScene?.setHover(true);
+      });
+      homeLink.addEventListener('blur', () => {
+        window.__varanautRingScene?.setHover(false);
+      });
+    }
+
+    if (!window.__varanautRingListenersBound) {
+      window.__varanautRingListenersBound = true;
+      document.addEventListener('astro:after-swap', () => syncRingStage(true));
+      document.addEventListener('astro:page-load', () => syncRingStage(false));
+    }
+  }
+
+  initRingStage();
+</script>

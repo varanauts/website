@@ -36,13 +36,27 @@ const GLOW_FRAGMENT_SHADER = `
   }
 `;
 
+const DEFAULT_CAM_POS = new THREE.Vector3(0, 0, 4.1);
+const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
+const IDENTITY_QUAT = new THREE.Quaternion();
+const TRANSITION_DURATION = 0.55;
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 /**
- * Renders the spinning Andvaranaut ring split across a back canvas (z-index 1)
- * and a front canvas (z-index 3) so the centered "Varanaut" text (z-index 2)
- * sits cleanly inside the orbiting ring, with a quarter-res optical ember
- * bloom halo and subtle breathing pulse tuned for a white background.
+ * Renders the spinning Andvaranaut ring on full-viewport canvases so it can
+ * physically move and scale between hero mode (centered behind/in front of
+ * "Varanaut") and corner mode (compact top-left home button).
  */
-export function createRingScene(backCanvas, frontCanvas, interactionEl = backCanvas) {
+export function createRingScene(
+  backCanvas,
+  frontCanvas,
+  interactionEl = backCanvas,
+  homeLinkEl = null,
+  initialMode = 'hero'
+) {
   const webglCanvas = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({
     canvas: webglCanvas,
@@ -67,8 +81,8 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
-  camera.position.set(0, 0, 4.1);
-  camera.lookAt(0, 0, 0);
+  camera.position.copy(DEFAULT_CAM_POS);
+  camera.lookAt(DEFAULT_TARGET);
 
   // Studio environment reflections for deep mirror-polished antique gold
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -91,17 +105,27 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
   emberLight.position.set(0, 0.1, 1.2);
   scene.add(emberLight);
 
-  // Damped orbit controls attached to the stage so dragging works over the text
+  // Damped orbit controls attached to the drag surface in hero mode
   const controls = new OrbitControls(camera, interactionEl);
   controls.enableZoom = false;
   controls.enablePan = false;
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
 
-  // Pivot group holds a diagonal tilt so the ring passes in front of and behind the text
+  // Hierarchy:
+  //   flightGroup: screen-space position & scale between hero center and corner
+  //   orbitGroup:  captures user's orbited camera angle so transitions slerp smoothly
+  //   pivot:       canonical diagonal tilt
+  //   ring:        continuous Y-axis spin
+  const flightGroup = new THREE.Group();
+  scene.add(flightGroup);
+
+  const orbitGroup = new THREE.Group();
+  flightGroup.add(orbitGroup);
+
   const pivot = new THREE.Group();
   pivot.rotation.set(0.32, 0, -0.22);
-  scene.add(pivot);
+  orbitGroup.add(pivot);
 
   // Clipping planes split the ring into front half and back half relative to the camera
   const frontPlane = new THREE.Plane();
@@ -119,23 +143,106 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
   let disposed = false;
   let elapsed = 0;
   let currentPulse = 1.0;
-  let responsiveScale = 1.0;
+
+  let mode = initialMode === 'corner' ? 'corner' : 'hero';
+  let hovered = false;
+  let hoverScale = 1.0;
+
+  // Viewport world-space dimensions at z = 0 from default camera distance 4.1
+  let viewportW = window.innerWidth || 1280;
+  let viewportH = window.innerHeight || 720;
+  let visHeight = 2 * 4.1 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  let visWidth = visHeight * (viewportW / viewportH);
+
+  // Target transforms for each mode
+  let heroScale = 1.0;
+  let cornerX = 0;
+  let cornerY = 0;
+  let cornerScale = 0.12;
+
+  // Current animated transform
+  let currentX = 0;
+  let currentY = 0;
+  let currentScale = 1.0;
+
+  // Physical flight transition state
+  let transitioning = false;
+  let transitionStartTime = 0;
+  let transitionProgress = 1;
+  let startX = 0;
+  let startY = 0;
+  let startScale = 1.0;
+  const startOrbitQuat = new THREE.Quaternion();
+  const tempInvCamQuat = new THREE.Quaternion();
+
   const clock = new THREE.Clock();
 
+  controls.enabled = mode === 'hero';
+
+  function resetCameraImmediately() {
+    camera.position.copy(DEFAULT_CAM_POS);
+    controls.target.copy(DEFAULT_TARGET);
+    camera.lookAt(DEFAULT_TARGET);
+    const prevDamping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = prevDamping;
+    camera.updateMatrixWorld();
+  }
+
+  function computeTargets() {
+    visHeight = 2 * 4.1 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    visWidth = visHeight * camera.aspect;
+    heroScale = Math.min(1, (visWidth * 0.68) / 2.01);
+
+    const rect = homeLinkEl?.getBoundingClientRect();
+    const fallback = viewportW <= 640
+      ? { left: 14, top: 12, width: 52, height: 52 }
+      : { left: 20, top: 14, width: 64, height: 64 };
+    const box = rect && rect.width > 0 && rect.height > 0 ? rect : fallback;
+
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    const ndcX = (cx / viewportW) * 2 - 1;
+    const ndcY = -(cy / viewportH) * 2 + 1;
+
+    cornerX = ndcX * (visWidth / 2);
+    cornerY = ndcY * (visHeight / 2);
+    cornerScale = (box.width * 0.88 * (visHeight / viewportH)) / 2.01;
+  }
+
+  function getTargetForMode(m) {
+    if (m === 'corner') {
+      return { x: cornerX, y: cornerY, scale: cornerScale };
+    }
+    return { x: 0, y: 0, scale: heroScale };
+  }
+
+  function snapToMode(m) {
+    const t = getTargetForMode(m);
+    currentX = t.x;
+    currentY = t.y;
+    currentScale = t.scale;
+    flightGroup.position.set(currentX, currentY, 0);
+    flightGroup.scale.setScalar(currentScale * hoverScale);
+  }
+
   function resize() {
-    const width = backCanvas.clientWidth || window.innerWidth;
-    const height = backCanvas.clientHeight || window.innerHeight;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
     if (width === 0 || height === 0) return;
+
+    viewportW = width;
+    viewportH = height;
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
 
-    // Keep full size on desktop, scale down smoothly on portrait/mobile screens
-    const visHeight = 2 * 4.1 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const visWidth = visHeight * camera.aspect;
-    responsiveScale = Math.min(1, (visWidth * 0.68) / 2.01);
-    pivot.scale.setScalar(responsiveScale);
+    computeTargets();
+    if (!transitioning) {
+      snapToMode(mode);
+    }
 
     const pw = webglCanvas.width;
     const ph = webglCanvas.height;
@@ -149,8 +256,8 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
     glowCanvas.height = Math.max(1, Math.round(ph / 4));
   }
 
-  function renderHalf(plane, targetCtx, targetCanvas, pulseFactor) {
-    renderer.clippingPlanes = [plane];
+  function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur) {
+    renderer.clippingPlanes = planes;
 
     // Pass 1: Sharp ring (color write on, glow overlay hidden)
     for (const m of ringMaterials) m.colorWrite = true;
@@ -173,11 +280,11 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
       for (const g of glowMeshes) g.visible = false;
 
       // Composite tight hot ember halo + wide soft atmospheric aura
-      targetCtx.filter = 'blur(8px)';
+      targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
       targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
       targetCtx.drawImage(glowCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
 
-      targetCtx.filter = 'blur(20px)';
+      targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
       targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
       targetCtx.drawImage(glowCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
 
@@ -187,16 +294,85 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
   }
 
   function renderLayered() {
+    const scaleRatio = THREE.MathUtils.clamp(
+      currentScale / Math.max(heroScale, 0.001),
+      0.15,
+      1
+    );
+    const tightBlur = Math.max(1.5, 8 * scaleRatio);
+    const wideBlur = Math.max(4, 20 * scaleRatio);
+
+    const useSplitPlanes =
+      mode === 'hero' && (!transitioning || transitionProgress > 0.65);
+
+    if (!useSplitPlanes) {
+      // Single unclipped pass onto frontCanvas so the ring flies intact
+      backCtx.clearRect(0, 0, backCanvas.width, backCanvas.height);
+      renderPass([], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur);
+      return;
+    }
+
     camDir.copy(camera.position).normalize();
     negCamDir.copy(camDir).negate();
 
     // Front half (closer to camera than origin) -> frontCanvas (above text)
     frontPlane.set(camDir, 0.002);
-    renderHalf(frontPlane, frontCtx, frontCanvas, currentPulse);
+    renderPass([frontPlane], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur);
 
     // Back half (farther from camera than origin) -> backCanvas (behind text)
     backPlane.set(negCamDir, 0);
-    renderHalf(backPlane, backCtx, backCanvas, currentPulse);
+    renderPass([backPlane], backCtx, backCanvas, currentPulse, tightBlur, wideBlur);
+  }
+
+  function setMode(nextMode, { animate = true } = {}) {
+    const resolved = nextMode === 'corner' ? 'corner' : 'hero';
+    computeTargets();
+
+    if (resolved === mode) {
+      if (!transitioning) {
+        snapToMode(mode);
+      }
+      return;
+    }
+
+    // When leaving hero mode, bake the orbited camera rotation into orbitGroup
+    // and snap the camera back to default so the ring flies in a direct line
+    // and smoothly slerps back to its canonical angle with zero visual pop.
+    if (resolved === 'corner') {
+      camera.updateMatrixWorld();
+      tempInvCamQuat.copy(camera.quaternion).invert();
+      orbitGroup.quaternion.premultiply(tempInvCamQuat);
+      resetCameraImmediately();
+    }
+
+    startX = currentX;
+    startY = currentY;
+    startScale = currentScale;
+    startOrbitQuat.copy(orbitGroup.quaternion);
+
+    mode = resolved;
+    controls.enabled = mode === 'hero';
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!animate || reducedMotion) {
+      transitioning = false;
+      transitionProgress = 1;
+      orbitGroup.quaternion.copy(IDENTITY_QUAT);
+      snapToMode(mode);
+      if (!disposed) renderLayered();
+      return;
+    }
+
+    transitioning = true;
+    transitionProgress = 0;
+    transitionStartTime = elapsed;
+  }
+
+  function setHover(isHovered) {
+    hovered = Boolean(isHovered);
   }
 
   function renderFrame() {
@@ -206,14 +382,45 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
     const delta = Math.min(clock.getDelta(), 0.05);
     elapsed += delta;
 
-    // Organic breathing ember pulse
+    // Advance physical ring flight transition
+    if (transitioning) {
+      const rawT = Math.min(1, (elapsed - transitionStartTime) / TRANSITION_DURATION);
+      transitionProgress = rawT;
+      const eased = easeInOutCubic(rawT);
+      const target = getTargetForMode(mode);
+
+      currentX = THREE.MathUtils.lerp(startX, target.x, eased);
+      currentY = THREE.MathUtils.lerp(startY, target.y, eased);
+      currentScale = THREE.MathUtils.lerp(startScale, target.scale, eased);
+      orbitGroup.quaternion.slerpQuaternions(startOrbitQuat, IDENTITY_QUAT, eased);
+
+      if (rawT >= 1) {
+        transitioning = false;
+        transitionProgress = 1;
+        orbitGroup.quaternion.copy(IDENTITY_QUAT);
+        snapToMode(mode);
+      }
+    }
+
+    // Smooth corner hover scale
+    const desiredHoverScale = mode === 'corner' && hovered ? 1.12 : 1.0;
+    hoverScale += (desiredHoverScale - hoverScale) * Math.min(1, delta * 12);
+
+    // Organic breathing ember pulse (slightly brighter on corner hover)
+    const hoverBoost = mode === 'corner' && hovered ? 1.18 : 1.0;
     currentPulse =
-      0.88 + 0.12 * Math.sin(elapsed * 2.1) + 0.04 * Math.sin(elapsed * 4.7);
+      (0.88 + 0.12 * Math.sin(elapsed * 2.1) + 0.04 * Math.sin(elapsed * 4.7)) *
+      hoverBoost;
 
     if (ring) {
-      ring.rotation.y += delta * 0.65;
-      pivot.position.y = Math.sin(elapsed * 1.2) * 0.03 * responsiveScale;
+      const spinSpeed = mode === 'corner' && hovered ? 1.45 : 0.65;
+      ring.rotation.y += delta * spinSpeed;
     }
+
+    const bobAmp = mode === 'corner' ? 0.015 : 0.03;
+    const bob = Math.sin(elapsed * 1.2) * bobAmp * currentScale;
+    flightGroup.position.set(currentX, currentY + bob, 0);
+    flightGroup.scale.setScalar(currentScale * hoverScale);
 
     for (const m of ringMaterials) {
       if ('emissiveIntensity' in m) {
@@ -225,7 +432,9 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
     }
     emberLight.intensity = 1.1 * currentPulse;
 
-    controls.update();
+    if (controls.enabled && !transitioning) {
+      controls.update();
+    }
     renderLayered();
   }
 
@@ -329,5 +538,5 @@ export function createRingScene(backCanvas, frontCanvas, interactionEl = backCan
     renderer.dispose();
   }
 
-  return { start, stop, dispose };
+  return { start, stop, dispose, setMode, setHover };
 }

@@ -1,0 +1,58 @@
+---
+const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
+---
+
+<nav class="site-nav" aria-label="Primary" transition:persist="site-nav">
+  <a
+    href="/mission"
+    class:list={['site-nav__link', { 'is-active': currentPath === '/mission' }]}
+    aria-current={currentPath === '/mission' ? 'page' : undefined}
+    data-nav-path="/mission"
+  >
+    Mission
+  </a>
+  <a
+    href="/join-us"
+    class:list={['site-nav__link', { 'is-active': currentPath === '/join-us' }]}
+    aria-current={currentPath === '/join-us' ? 'page' : undefined}
+    data-nav-path="/join-us"
+  >
+    Join Us
+  </a>
+</nav>
+
+<script>
+  declare global {
+    interface Window {
+      __varanautNavBound?: boolean;
+    }
+  }
+
+  function updateActiveNav(pathname = window.location.pathname) {
+    const normalized = pathname.replace(/\/+$/, '') || '/';
+    const links = document.querySelectorAll<HTMLAnchorElement>('.site-nav__link');
+    links.forEach((link) => {
+      const target = (link.dataset.navPath || '').replace(/\/+$/, '') || '/';
+      const isActive = normalized === target;
+      link.classList.toggle('is-active', isActive);
+      if (isActive) {
+        link.setAttribute('aria-current', 'page');
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  updateActiveNav();
+  if (!window.__varanautNavBound) {
+    window.__varanautNavBound = true;
+    document.addEventListener('astro:before-preparation', (event: Event) => {
+      const to = (event as Event & { to?: URL }).to;
+      if (to?.pathname) {
+        updateActiveNav(to.pathname);
+      }
+    });
+    document.addEventListener('astro:after-swap', () => updateActiveNav());
+    document.addEventListener('astro:page-load', () => updateActiveNav());
+  }
+</script>

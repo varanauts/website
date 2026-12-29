@@ -1,15 +1,20 @@
 ---
 import '@fontsource-variable/geist-serif';
 import '../styles/main.css';
+import { ClientRouter } from 'astro:transitions';
+import Navbar from '../components/Navbar.astro';
+import RingStage from '../components/RingStage.astro';
 
 interface Props {
   title?: string;
   description?: string;
+  ringMode?: 'hero' | 'corner';
 }
 
 const {
   title = 'Varanaut',
   description = 'Varanaut — inspired by the mythical Icelandic ring Andvaranaut.',
+  ringMode = 'corner',
 } = Astro.props;
 ---
 
@@ -19,9 +24,16 @@ const {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>{title}</title>
+    <ClientRouter />
   </head>
-  <body>
+  <body data-ring-mode={ringMode}>
+    <Navbar />
+    <RingStage mode={ringMode} />
     <slot />
   </body>
 </html>

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@fontsource-variable/geist-serif": "^6.0.1",
+    "geist": "^1.10.0",
     "three": "^0.172.0"
   },
   "devDependencies": {
