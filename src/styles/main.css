@@ -53,6 +53,27 @@ body[data-ring-mode='corner'] {
    Persistent Top-Center Text-Only Navbar
    ========================================================================== */
 
+.site-nav-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 96px;
+  z-index: 19;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #ffffff 52%,
+    rgba(255, 255, 255, 0.82) 74%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+body[data-ring-mode='hero'] .site-nav-backdrop {
+  display: none;
+}
+
 .site-nav {
   position: fixed;
   top: 20px;
@@ -73,6 +94,8 @@ body[data-ring-mode='corner'] {
   text-decoration: none;
   padding: 0.25rem 0;
   transition: color 90ms ease;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
 }
 
 .site-nav__link:hover,
@@ -119,6 +142,7 @@ body[data-ring-mode='corner'] {
   z-index: 4;
   cursor: grab;
   touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .ring-stage[data-mode='hero'] .ring-drag-surface:active {
@@ -143,6 +167,8 @@ body[data-ring-mode='corner'] {
   height: 64px;
   border-radius: 999px;
   display: block;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
 }
 
 .ring-stage[data-mode='hero'] .ring-home-link {
@@ -252,6 +278,10 @@ body[data-ring-mode='corner'] {
 }
 
 @media (max-width: 640px) {
+  .site-nav-backdrop {
+    height: 82px;
+  }
+
   .site-nav {
     top: 18px;
     gap: 1.5rem;

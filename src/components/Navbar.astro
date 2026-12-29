@@ -2,6 +2,11 @@
 const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
 ---
 
+<div
+  class="site-nav-backdrop"
+  aria-hidden="true"
+  transition:persist="site-nav-backdrop"
+></div>
 <nav class="site-nav" aria-label="Primary" transition:persist="site-nav">
   <a
     href="/mission"

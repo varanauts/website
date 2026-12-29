@@ -41,6 +41,10 @@ const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
 const IDENTITY_QUAT = new THREE.Quaternion();
 const TRANSITION_DURATION = 0.4;
 
+const isMobileViewport = () =>
+  typeof window !== 'undefined' &&
+  (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 768);
+
 function easeOutQuart(t) {
   return 1 - Math.pow(1 - t, 4);
 }
@@ -74,9 +78,11 @@ export function createRingScene(
   const backCtx = backCanvas.getContext('2d');
   const frontCtx = frontCanvas.getContext('2d');
 
-  // Quarter-resolution offscreen canvas for fast GPU-blurred optical bloom
+  // Offscreen canvases for fast optical ember bloom
   const glowCanvas = document.createElement('canvas');
   const glowCtx = glowCanvas.getContext('2d');
+  const glowWideCanvas = document.createElement('canvas');
+  const glowWideCtx = glowWideCanvas.getContext('2d');
 
   const scene = new THREE.Scene();
 
@@ -147,6 +153,9 @@ export function createRingScene(
   let mode = initialMode === 'corner' ? 'corner' : 'hero';
   let hovered = false;
   let hoverScale = 1.0;
+  let isMobile = isMobileViewport();
+  let cornerClearedFull = false;
+  let cornerBox = { left: 20, top: 14, width: 64, height: 64 };
 
   // Viewport world-space dimensions at z = 0 from default camera distance 4.1
   let viewportW = window.innerWidth || 1280;
@@ -199,16 +208,16 @@ export function createRingScene(
     const fallback = viewportW <= 640
       ? { left: 14, top: 12, width: 52, height: 52 }
       : { left: 20, top: 14, width: 64, height: 64 };
-    const box = rect && rect.width > 0 && rect.height > 0 ? rect : fallback;
+    cornerBox = rect && rect.width > 0 && rect.height > 0 ? rect : fallback;
 
-    const cx = box.left + box.width / 2;
-    const cy = box.top + box.height / 2;
+    const cx = cornerBox.left + cornerBox.width / 2;
+    const cy = cornerBox.top + cornerBox.height / 2;
     const ndcX = (cx / viewportW) * 2 - 1;
     const ndcY = -(cy / viewportH) * 2 + 1;
 
     cornerX = ndcX * (visWidth / 2);
     cornerY = ndcY * (visHeight / 2);
-    cornerScale = (box.width * 0.88 * (visHeight / viewportH)) / 2.01;
+    cornerScale = (cornerBox.width * 0.88 * (visHeight / viewportH)) / 2.01;
   }
 
   function getTargetForMode(m) {
@@ -234,9 +243,12 @@ export function createRingScene(
 
     viewportW = width;
     viewportH = height;
+    isMobile = isMobileViewport();
+    cornerClearedFull = false;
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2));
     renderer.setSize(width, height, false);
 
     computeTargets();
@@ -252,44 +264,87 @@ export function createRingScene(
     frontCanvas.width = pw;
     frontCanvas.height = ph;
 
-    glowCanvas.width = Math.max(1, Math.round(pw / 4));
-    glowCanvas.height = Math.max(1, Math.round(ph / 4));
+    const tightDiv = isMobile ? 6 : 4;
+    glowCanvas.width = Math.max(1, Math.round(pw / tightDiv));
+    glowCanvas.height = Math.max(1, Math.round(ph / tightDiv));
+    glowWideCanvas.width = Math.max(1, Math.round(pw / 14));
+    glowWideCanvas.height = Math.max(1, Math.round(ph / 14));
   }
 
-  function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur) {
+  function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur, crop = null) {
     renderer.clippingPlanes = planes;
+
+    const destW = crop ? crop.pxW : targetCanvas.width;
+    const destH = crop ? crop.pxH : targetCanvas.height;
+
+    if (crop) {
+      // Three.js multiplies setScissor coordinates by pixelRatio internally
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, viewportH - crop.cssH, crop.cssW, crop.cssH);
+    } else {
+      renderer.setScissorTest(false);
+    }
 
     // Pass 1: Sharp ring (color write on, glow overlay hidden)
     for (const m of ringMaterials) m.colorWrite = true;
     for (const g of glowMeshes) g.visible = false;
     renderer.render(scene, camera);
-    targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-    targetCtx.drawImage(webglCanvas, 0, 0);
+    targetCtx.clearRect(0, 0, destW, destH);
+    if (crop) {
+      targetCtx.drawImage(webglCanvas, 0, 0, destW, destH, 0, 0, destW, destH);
+    } else {
+      targetCtx.drawImage(webglCanvas, 0, 0);
+    }
 
-    // Pass 2: Depth-occluded emissive runes into quarter-res glow buffer
+    // Pass 2: Depth-occluded emissive runes into glow buffer
     if (glowMeshes.length > 0) {
       for (const m of ringMaterials) m.colorWrite = false;
       for (const g of glowMeshes) g.visible = true;
       renderer.render(scene, camera);
 
-      glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
-      glowCtx.drawImage(webglCanvas, 0, 0, glowCanvas.width, glowCanvas.height);
+      const gw = Math.max(1, Math.round(destW / (isMobile ? 6 : 4)));
+      const gh = Math.max(1, Math.round(destH / (isMobile ? 6 : 4)));
+
+      glowCtx.clearRect(0, 0, glowCtx.canvas.width, glowCtx.canvas.height);
+      glowCtx.drawImage(webglCanvas, 0, 0, destW, destH, 0, 0, gw, gh);
 
       // Restore ring state
       for (const m of ringMaterials) m.colorWrite = true;
       for (const g of glowMeshes) g.visible = false;
 
-      // Composite tight hot ember halo + wide soft atmospheric aura
-      targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
-      targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
-      targetCtx.drawImage(glowCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+      if (isMobile) {
+        // Fast multi-resolution bilinear bloom pyramid (avoids costly mobile ctx.filter blur)
+        const ww = Math.max(1, Math.round(destW / 14));
+        const wh = Math.max(1, Math.round(destH / 14));
+        glowWideCtx.clearRect(0, 0, glowWideCanvas.width, glowWideCanvas.height);
+        glowWideCtx.imageSmoothingEnabled = true;
+        glowWideCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, ww, wh);
 
-      targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
-      targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
-      targetCtx.drawImage(glowCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+        targetCtx.imageSmoothingEnabled = true;
+        targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
+        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
 
-      targetCtx.filter = 'none';
-      targetCtx.globalAlpha = 1.0;
+        targetCtx.globalAlpha = Math.min(1, 0.42 * pulseFactor);
+        targetCtx.drawImage(glowWideCanvas, 0, 0, ww, wh, 0, 0, destW, destH);
+
+        targetCtx.globalAlpha = 1.0;
+      } else {
+        // Composite tight hot ember halo + wide soft atmospheric aura
+        targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
+        targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
+        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
+
+        targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
+        targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
+        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
+
+        targetCtx.filter = 'none';
+        targetCtx.globalAlpha = 1.0;
+      }
+    }
+
+    if (crop) {
+      renderer.setScissorTest(false);
     }
   }
 
@@ -306,9 +361,29 @@ export function createRingScene(
       mode === 'hero' && (!transitioning || transitionProgress > 0.65);
 
     if (!useSplitPlanes) {
-      // Single unclipped pass onto frontCanvas so the ring flies intact
-      backCtx.clearRect(0, 0, backCanvas.width, backCanvas.height);
-      renderPass([], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur);
+      const settledCorner = mode === 'corner' && !transitioning;
+      let crop = null;
+      if (settledCorner) {
+        const pw = webglCanvas.width;
+        const ph = webglCanvas.height;
+        const dpr = pw / Math.max(viewportW, 1);
+        const cssW = Math.min(viewportW, Math.ceil(cornerBox.left + cornerBox.width + 44));
+        const cssH = Math.min(viewportH, Math.ceil(cornerBox.top + cornerBox.height + 44));
+        crop = {
+          cssW,
+          cssH,
+          pxW: Math.min(pw, Math.ceil(cssW * dpr)),
+          pxH: Math.min(ph, Math.ceil(cssH * dpr)),
+        };
+        if (!cornerClearedFull) {
+          frontCtx.clearRect(0, 0, pw, ph);
+          backCtx.clearRect(0, 0, pw, ph);
+          cornerClearedFull = true;
+        }
+      } else {
+        backCtx.clearRect(0, 0, backCanvas.width, backCanvas.height);
+      }
+      renderPass([], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur, crop);
       return;
     }
 
@@ -369,6 +444,7 @@ export function createRingScene(
     transitioning = true;
     transitionProgress = 0;
     transitionStartTime = elapsed;
+    cornerClearedFull = false;
   }
 
   function setHover(isHovered) {
@@ -465,7 +541,8 @@ export function createRingScene(
   document.addEventListener('visibilitychange', handleVisibilityChange);
   resize();
 
-  loadRing(undefined, renderer.capabilities.getMaxAnisotropy())
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  loadRing(undefined, isMobile ? Math.min(4, maxAniso) : maxAniso)
     .then((loadedRing) => {
       if (disposed) return;
       ring = loadedRing;
