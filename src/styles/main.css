@@ -58,7 +58,7 @@ body[data-ring-mode='corner'] {
   top: 0;
   left: 0;
   right: 0;
-  height: 96px;
+  height: 76px;
   z-index: 19;
   pointer-events: none;
   background: linear-gradient(
@@ -122,8 +122,8 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
 .ring-layer {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   display: block;
   pointer-events: none;
 }
@@ -161,10 +161,10 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
 /* Home button hitbox always positioned so RingScene can measure its exact target */
 .ring-home-link {
   position: fixed;
-  top: 14px;
-  left: 20px;
-  width: 64px;
-  height: 64px;
+  top: 16px;
+  left: 24px;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
   display: block;
   -webkit-tap-highlight-color: transparent;
@@ -197,6 +197,7 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -222,6 +223,7 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
 
 .page-layout {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -263,28 +265,24 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
   color: var(--ink-muted);
 }
 
-/* Footer matching the 1200px hairline section break */
-.site-footer {
-  width: min(1200px, 100% - 4rem);
-  margin: 0 auto;
-  border-top: 1px solid var(--line);
-  padding: 1.75rem 0 2.25rem;
-}
-
-.site-footer__copy {
-  font-size: 0.9375rem;
-  color: var(--ink-muted);
-  letter-spacing: 0.01em;
-}
-
 @media (max-width: 640px) {
   .site-nav-backdrop {
-    height: 82px;
+    top: auto;
+    bottom: 0;
+    height: calc(76px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(
+      to top,
+      #ffffff 0%,
+      #ffffff 55%,
+      rgba(255, 255, 255, 0.82) 76%,
+      rgba(255, 255, 255, 0) 100%
+    );
   }
 
   .site-nav {
-    top: 18px;
-    gap: 1.5rem;
+    top: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 2rem;
   }
 
   .site-nav__link {
@@ -292,19 +290,17 @@ body[data-ring-mode='hero'] .site-nav-backdrop {
   }
 
   .ring-home-link {
-    top: 12px;
-    left: 14px;
-    width: 52px;
-    height: 52px;
-  }
-
-  .page-shell,
-  .site-footer {
-    width: min(1200px, 100% - 3rem);
+    top: auto;
+    bottom: calc(13px + env(safe-area-inset-bottom, 0px));
+    left: 18px;
+    width: 36px;
+    height: 36px;
   }
 
   .page-shell {
-    padding-top: 5.25rem;
+    width: min(1200px, 100% - 3rem);
+    padding-top: 2.5rem;
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .page-shell__title {

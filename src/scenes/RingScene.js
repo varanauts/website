@@ -78,11 +78,9 @@ export function createRingScene(
   const backCtx = backCanvas.getContext('2d');
   const frontCtx = frontCanvas.getContext('2d');
 
-  // Offscreen canvases for fast optical ember bloom
+  // Quarter-resolution offscreen canvas for desktop optical ember bloom
   const glowCanvas = document.createElement('canvas');
   const glowCtx = glowCanvas.getContext('2d');
-  const glowWideCanvas = document.createElement('canvas');
-  const glowWideCtx = glowWideCanvas.getContext('2d');
 
   const scene = new THREE.Scene();
 
@@ -206,8 +204,8 @@ export function createRingScene(
 
     const rect = homeLinkEl?.getBoundingClientRect();
     const fallback = viewportW <= 640
-      ? { left: 14, top: 12, width: 52, height: 52 }
-      : { left: 20, top: 14, width: 64, height: 64 };
+      ? { left: 18, top: Math.max(0, viewportH - 49), width: 36, height: 36 }
+      : { left: 24, top: 16, width: 40, height: 40 };
     cornerBox = rect && rect.width > 0 && rect.height > 0 ? rect : fallback;
 
     const cx = cornerBox.left + cornerBox.width / 2;
@@ -237,8 +235,10 @@ export function createRingScene(
   }
 
   function resize() {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    // Measure the actual CSS box of frontCanvas (matches `inset: 0; width/height: 100%`)
+    // so mobile address-bar show/hide never stretches the ring into an oval.
+    const width = frontCanvas.clientWidth || window.innerWidth;
+    const height = frontCanvas.clientHeight || window.innerHeight;
     if (width === 0 || height === 0) return;
 
     viewportW = width;
@@ -264,23 +264,22 @@ export function createRingScene(
     frontCanvas.width = pw;
     frontCanvas.height = ph;
 
-    const tightDiv = isMobile ? 6 : 4;
-    glowCanvas.width = Math.max(1, Math.round(pw / tightDiv));
-    glowCanvas.height = Math.max(1, Math.round(ph / tightDiv));
-    glowWideCanvas.width = Math.max(1, Math.round(pw / 14));
-    glowWideCanvas.height = Math.max(1, Math.round(ph / 14));
+    glowCanvas.width = Math.max(1, Math.round(pw / 4));
+    glowCanvas.height = Math.max(1, Math.round(ph / 4));
   }
 
   function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur, crop = null) {
     renderer.clippingPlanes = planes;
 
+    const sx = crop ? crop.pxX : 0;
+    const sy = crop ? crop.pxY : 0;
     const destW = crop ? crop.pxW : targetCanvas.width;
     const destH = crop ? crop.pxH : targetCanvas.height;
 
     if (crop) {
-      // Three.js multiplies setScissor coordinates by pixelRatio internally
+      // Three.js multiplies setScissor coordinates by pixelRatio internally (Y from bottom)
       renderer.setScissorTest(true);
-      renderer.setScissor(0, viewportH - crop.cssH, crop.cssW, crop.cssH);
+      renderer.setScissor(crop.cssX, viewportH - (crop.cssY + crop.cssH), crop.cssW, crop.cssH);
     } else {
       renderer.setScissorTest(false);
     }
@@ -289,58 +288,41 @@ export function createRingScene(
     for (const m of ringMaterials) m.colorWrite = true;
     for (const g of glowMeshes) g.visible = false;
     renderer.render(scene, camera);
-    targetCtx.clearRect(0, 0, destW, destH);
+    targetCtx.clearRect(sx, sy, destW, destH);
     if (crop) {
-      targetCtx.drawImage(webglCanvas, 0, 0, destW, destH, 0, 0, destW, destH);
+      targetCtx.drawImage(webglCanvas, sx, sy, destW, destH, sx, sy, destW, destH);
     } else {
       targetCtx.drawImage(webglCanvas, 0, 0);
     }
 
-    // Pass 2: Depth-occluded emissive runes into glow buffer
-    if (glowMeshes.length > 0) {
+    // Pass 2: Depth-occluded emissive runes into glow buffer (desktop only;
+    // mobile relies on the crisp built-in PBR emissive runes with no blur pass)
+    if (!isMobile && glowMeshes.length > 0) {
       for (const m of ringMaterials) m.colorWrite = false;
       for (const g of glowMeshes) g.visible = true;
       renderer.render(scene, camera);
 
-      const gw = Math.max(1, Math.round(destW / (isMobile ? 6 : 4)));
-      const gh = Math.max(1, Math.round(destH / (isMobile ? 6 : 4)));
+      const gw = Math.max(1, Math.round(destW / 4));
+      const gh = Math.max(1, Math.round(destH / 4));
 
       glowCtx.clearRect(0, 0, glowCtx.canvas.width, glowCtx.canvas.height);
-      glowCtx.drawImage(webglCanvas, 0, 0, destW, destH, 0, 0, gw, gh);
+      glowCtx.drawImage(webglCanvas, sx, sy, destW, destH, 0, 0, gw, gh);
 
       // Restore ring state
       for (const m of ringMaterials) m.colorWrite = true;
       for (const g of glowMeshes) g.visible = false;
 
-      if (isMobile) {
-        // Fast multi-resolution bilinear bloom pyramid (avoids costly mobile ctx.filter blur)
-        const ww = Math.max(1, Math.round(destW / 14));
-        const wh = Math.max(1, Math.round(destH / 14));
-        glowWideCtx.clearRect(0, 0, glowWideCanvas.width, glowWideCanvas.height);
-        glowWideCtx.imageSmoothingEnabled = true;
-        glowWideCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, ww, wh);
+      // Composite tight hot ember halo + wide soft atmospheric aura
+      targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
+      targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
+      targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
 
-        targetCtx.imageSmoothingEnabled = true;
-        targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
-        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
+      targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
+      targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
+      targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
 
-        targetCtx.globalAlpha = Math.min(1, 0.42 * pulseFactor);
-        targetCtx.drawImage(glowWideCanvas, 0, 0, ww, wh, 0, 0, destW, destH);
-
-        targetCtx.globalAlpha = 1.0;
-      } else {
-        // Composite tight hot ember halo + wide soft atmospheric aura
-        targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
-        targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
-        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
-
-        targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
-        targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
-        targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, destW, destH);
-
-        targetCtx.filter = 'none';
-        targetCtx.globalAlpha = 1.0;
-      }
+      targetCtx.filter = 'none';
+      targetCtx.globalAlpha = 1.0;
     }
 
     if (crop) {
@@ -367,13 +349,22 @@ export function createRingScene(
         const pw = webglCanvas.width;
         const ph = webglCanvas.height;
         const dpr = pw / Math.max(viewportW, 1);
-        const cssW = Math.min(viewportW, Math.ceil(cornerBox.left + cornerBox.width + 44));
-        const cssH = Math.min(viewportH, Math.ceil(cornerBox.top + cornerBox.height + 44));
+        const pad = 32;
+        const cssX = Math.max(0, Math.floor(cornerBox.left - pad));
+        const cssY = Math.max(0, Math.floor(cornerBox.top - pad));
+        const cssW = Math.max(1, Math.min(viewportW, Math.ceil(cornerBox.left + cornerBox.width + pad)) - cssX);
+        const cssH = Math.max(1, Math.min(viewportH, Math.ceil(cornerBox.top + cornerBox.height + pad)) - cssY);
+        const pxX = Math.max(0, Math.floor(cssX * dpr));
+        const pxY = Math.max(0, Math.floor(cssY * dpr));
         crop = {
+          cssX,
+          cssY,
           cssW,
           cssH,
-          pxW: Math.min(pw, Math.ceil(cssW * dpr)),
-          pxH: Math.min(ph, Math.ceil(cssH * dpr)),
+          pxX,
+          pxY,
+          pxW: Math.max(1, Math.min(pw - pxX, Math.ceil(cssW * dpr))),
+          pxH: Math.max(1, Math.min(ph - pxY, Math.ceil(cssH * dpr))),
         };
         if (!cornerClearedFull) {
           frontCtx.clearRect(0, 0, pw, ph);
@@ -537,6 +528,14 @@ export function createRingScene(
     }
   }
 
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => resize())
+      : null;
+  if (resizeObserver) {
+    resizeObserver.observe(frontCanvas);
+  }
+  window.visualViewport?.addEventListener('resize', resize);
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   resize();
@@ -605,6 +604,8 @@ export function createRingScene(
     if (disposed) return;
     disposed = true;
     stop();
+    resizeObserver?.disconnect();
+    window.visualViewport?.removeEventListener('resize', resize);
     window.removeEventListener('resize', resize);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     for (const g of glowMeshes) {
