@@ -61,7 +61,10 @@ export function createRingScene(
   homeLinkEl = null,
   initialMode = 'hero'
 ) {
-  const webglCanvas = document.createElement('canvas');
+  // On mobile, render WebGL directly onto frontCanvas (no 2D glow blur pass)
+  // to avoid iOS WebKit WebGL->2D drawImage stalls every frame.
+  const directFrontWebGL = isMobileViewport();
+  const webglCanvas = directFrontWebGL ? frontCanvas : document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({
     canvas: webglCanvas,
     antialias: true,
@@ -69,20 +72,20 @@ export function createRingScene(
     powerPreference: 'default',
   });
   renderer.setClearColor(0x000000, 0);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, directFrontWebGL ? 1.25 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.localClippingEnabled = true;
 
   const backCtx = backCanvas.getContext('2d');
-  const frontCtx = frontCanvas.getContext('2d');
+  const frontCtx = directFrontWebGL ? null : frontCanvas.getContext('2d');
 
   // Quarter-resolution offscreen canvases for desktop optical ember bloom
-  const glowCanvas = document.createElement('canvas');
-  const glowCtx = glowCanvas.getContext('2d');
-  const glowBlurCanvas = document.createElement('canvas');
-  const glowBlurCtx = glowBlurCanvas.getContext('2d');
+  const glowCanvas = directFrontWebGL ? null : document.createElement('canvas');
+  const glowCtx = glowCanvas ? glowCanvas.getContext('2d') : null;
+  const glowBlurCanvas = directFrontWebGL ? null : document.createElement('canvas');
+  const glowBlurCtx = glowBlurCanvas ? glowBlurCanvas.getContext('2d') : null;
 
   const scene = new THREE.Scene();
 
@@ -158,6 +161,8 @@ export function createRingScene(
   let hovered = false;
   let hoverScale = 1.0;
   let isMobile = isMobileViewport();
+  let initializedSize = false;
+  let lastDpr = 0;
   let lastFrontRect = null;
   let lastBackRect = null;
   let cornerFrameAccum = 0;
@@ -249,16 +254,34 @@ export function createRingScene(
     const height = frontCanvas.clientHeight || window.innerHeight;
     if (width === 0 || height === 0) return;
 
+    const nextIsMobile = isMobileViewport();
+    const nextDpr = Math.min(window.devicePixelRatio, nextIsMobile ? 1.25 : 2);
+    isMobile = nextIsMobile;
+
+    if (
+      initializedSize &&
+      width === viewportW &&
+      height === viewportH &&
+      nextDpr === lastDpr
+    ) {
+      computeTargets();
+      if (!transitioning) {
+        snapToMode(mode);
+      }
+      return;
+    }
+
+    initializedSize = true;
     viewportW = width;
     viewportH = height;
-    isMobile = isMobileViewport();
+    lastDpr = nextDpr;
     lastFrontRect = null;
     lastBackRect = null;
     cornerFrameAccum = 0;
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2));
+    renderer.setPixelRatio(nextDpr);
     renderer.setSize(width, height, false);
 
     computeTargets();
@@ -271,13 +294,14 @@ export function createRingScene(
 
     backCanvas.width = pw;
     backCanvas.height = ph;
-    frontCanvas.width = pw;
-    frontCanvas.height = ph;
-
-    glowCanvas.width = Math.max(1, Math.round(pw / 4));
-    glowCanvas.height = Math.max(1, Math.round(ph / 4));
-    glowBlurCanvas.width = glowCanvas.width;
-    glowBlurCanvas.height = glowCanvas.height;
+    if (!directFrontWebGL) {
+      frontCanvas.width = pw;
+      frontCanvas.height = ph;
+      glowCanvas.width = Math.max(1, Math.round(pw / 4));
+      glowCanvas.height = Math.max(1, Math.round(ph / 4));
+      glowBlurCanvas.width = glowCanvas.width;
+      glowBlurCanvas.height = glowCanvas.height;
+    }
   }
 
   function computeRingCrop(wideBlur, includeGlowPad) {
@@ -340,55 +364,58 @@ export function createRingScene(
     for (const m of ringMaterials) m.colorWrite = true;
     for (const g of glowMeshes) g.visible = false;
     renderer.render(scene, camera);
-    if (prevRect) {
-      targetCtx.clearRect(prevRect.pxX, prevRect.pxY, prevRect.pxW, prevRect.pxH);
-    }
-    targetCtx.clearRect(sx, sy, destW, destH);
-    if (crop) {
-      targetCtx.drawImage(webglCanvas, sx, sy, destW, destH, sx, sy, destW, destH);
-    } else {
-      targetCtx.drawImage(webglCanvas, 0, 0);
-    }
 
-    // Pass 2: Depth-occluded emissive runes into glow buffer (desktop only;
-    // mobile relies on the crisp built-in PBR emissive runes with no blur pass)
-    if (enableGlow && !isMobile && glowMeshes.length > 0) {
-      for (const m of ringMaterials) m.colorWrite = false;
-      for (const g of glowMeshes) g.visible = true;
-      renderer.render(scene, camera);
+    if (targetCtx) {
+      if (prevRect) {
+        targetCtx.clearRect(prevRect.pxX, prevRect.pxY, prevRect.pxW, prevRect.pxH);
+      }
+      targetCtx.clearRect(sx, sy, destW, destH);
+      if (crop) {
+        targetCtx.drawImage(webglCanvas, sx, sy, destW, destH, sx, sy, destW, destH);
+      } else {
+        targetCtx.drawImage(webglCanvas, 0, 0);
+      }
 
-      const gw = Math.max(1, Math.round(destW / 4));
-      const gh = Math.max(1, Math.round(destH / 4));
+      // Pass 2: Depth-occluded emissive runes into glow buffer (desktop only;
+      // mobile relies on the crisp built-in PBR emissive runes with no blur pass)
+      if (enableGlow && !isMobile && glowMeshes.length > 0 && glowCtx && glowBlurCtx) {
+        for (const m of ringMaterials) m.colorWrite = false;
+        for (const g of glowMeshes) g.visible = true;
+        renderer.render(scene, camera);
 
-      glowCtx.clearRect(0, 0, glowCtx.canvas.width, glowCtx.canvas.height);
-      glowCtx.drawImage(webglCanvas, sx, sy, destW, destH, 0, 0, gw, gh);
+        const gw = Math.max(1, Math.round(destW / 4));
+        const gh = Math.max(1, Math.round(destH / 4));
 
-      // Restore ring state
-      for (const m of ringMaterials) m.colorWrite = true;
-      for (const g of glowMeshes) g.visible = false;
+        glowCtx.clearRect(0, 0, glowCtx.canvas.width, glowCtx.canvas.height);
+        glowCtx.drawImage(webglCanvas, sx, sy, destW, destH, 0, 0, gw, gh);
 
-      // Blur at quarter resolution, then upscale cleanly onto the target canvas
-      const tightBlurQ = (tightBlur / 4).toFixed(2);
-      const wideBlurQ = (wideBlur / 4).toFixed(2);
+        // Restore ring state
+        for (const m of ringMaterials) m.colorWrite = true;
+        for (const g of glowMeshes) g.visible = false;
 
-      // Tight hot ember halo
-      glowBlurCtx.clearRect(0, 0, gw, gh);
-      glowBlurCtx.filter = `blur(${tightBlurQ}px)`;
-      glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
-      targetCtx.filter = 'none';
-      targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
-      targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
+        // Blur at quarter resolution, then upscale cleanly onto the target canvas
+        const tightBlurQ = (tightBlur / 4).toFixed(2);
+        const wideBlurQ = (wideBlur / 4).toFixed(2);
 
-      // Wide soft atmospheric aura
-      glowBlurCtx.clearRect(0, 0, gw, gh);
-      glowBlurCtx.filter = `blur(${wideBlurQ}px)`;
-      glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
-      targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
-      targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
+        // Tight hot ember halo
+        glowBlurCtx.clearRect(0, 0, gw, gh);
+        glowBlurCtx.filter = `blur(${tightBlurQ}px)`;
+        glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
+        targetCtx.filter = 'none';
+        targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
+        targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
 
-      glowBlurCtx.filter = 'none';
-      targetCtx.filter = 'none';
-      targetCtx.globalAlpha = 1.0;
+        // Wide soft atmospheric aura
+        glowBlurCtx.clearRect(0, 0, gw, gh);
+        glowBlurCtx.filter = `blur(${wideBlurQ}px)`;
+        glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
+        targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
+        targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
+
+        glowBlurCtx.filter = 'none';
+        targetCtx.filter = 'none';
+        targetCtx.globalAlpha = 1.0;
+      }
     }
 
     if (crop) {
@@ -437,6 +464,21 @@ export function createRingScene(
     camDir.copy(camera.position).normalize();
     negCamDir.copy(camDir).negate();
 
+    // Render back half FIRST so when directFrontWebGL is enabled
+    // (frontCanvas === webglCanvas), the final WebGL buffer holds the front half.
+    backPlane.setFromNormalAndCoplanarPoint(negCamDir, flightGroup.position);
+    lastBackRect = renderPass(
+      [backPlane],
+      backCtx,
+      backCanvas,
+      currentPulse,
+      tightBlur,
+      wideBlur,
+      crop,
+      lastBackRect,
+      enableGlow
+    );
+
     // Front half (closer to camera than ring center) -> frontCanvas (above text)
     frontPlane.setFromNormalAndCoplanarPoint(camDir, flightGroup.position);
     frontPlane.constant += 0.002;
@@ -449,20 +491,6 @@ export function createRingScene(
       wideBlur,
       crop,
       lastFrontRect,
-      enableGlow
-    );
-
-    // Back half (farther from camera than ring center) -> backCanvas (behind text)
-    backPlane.setFromNormalAndCoplanarPoint(negCamDir, flightGroup.position);
-    lastBackRect = renderPass(
-      [backPlane],
-      backCtx,
-      backCanvas,
-      currentPulse,
-      tightBlur,
-      wideBlur,
-      crop,
-      lastBackRect,
       enableGlow
     );
   }
