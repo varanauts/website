@@ -66,7 +66,7 @@ export function createRingScene(
     canvas: webglCanvas,
     antialias: true,
     alpha: true,
-    powerPreference: 'high-performance',
+    powerPreference: 'default',
   });
   renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -78,9 +78,11 @@ export function createRingScene(
   const backCtx = backCanvas.getContext('2d');
   const frontCtx = frontCanvas.getContext('2d');
 
-  // Quarter-resolution offscreen canvas for desktop optical ember bloom
+  // Quarter-resolution offscreen canvases for desktop optical ember bloom
   const glowCanvas = document.createElement('canvas');
   const glowCtx = glowCanvas.getContext('2d');
+  const glowBlurCanvas = document.createElement('canvas');
+  const glowBlurCtx = glowBlurCanvas.getContext('2d');
 
   const scene = new THREE.Scene();
 
@@ -131,11 +133,15 @@ export function createRingScene(
   pivot.rotation.set(0.32, 0, -0.22);
   orbitGroup.add(pivot);
 
-  // Clipping planes split the ring into front half and back half relative to the camera
+  // Clipping planes split the ring into front half and back half relative to the camera.
+  // NO_CLIP_PLANE keeps NUM_CLIPPING_PLANES constant at 1 in corner/transition mode
+  // so Three.js never recompiles shaders on the first navigation click.
   const frontPlane = new THREE.Plane();
   const backPlane = new THREE.Plane();
+  const NO_CLIP_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1000);
   const camDir = new THREE.Vector3();
   const negCamDir = new THREE.Vector3();
+  const tempProj = new THREE.Vector3();
 
   const ringMaterials = [];
   const glowMeshes = [];
@@ -152,7 +158,9 @@ export function createRingScene(
   let hovered = false;
   let hoverScale = 1.0;
   let isMobile = isMobileViewport();
-  let cornerClearedFull = false;
+  let lastFrontRect = null;
+  let lastBackRect = null;
+  let cornerFrameAccum = 0;
   let cornerBox = { left: 20, top: 14, width: 64, height: 64 };
 
   // Viewport world-space dimensions at z = 0 from default camera distance 4.1
@@ -244,7 +252,9 @@ export function createRingScene(
     viewportW = width;
     viewportH = height;
     isMobile = isMobileViewport();
-    cornerClearedFull = false;
+    lastFrontRect = null;
+    lastBackRect = null;
+    cornerFrameAccum = 0;
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -266,9 +276,46 @@ export function createRingScene(
 
     glowCanvas.width = Math.max(1, Math.round(pw / 4));
     glowCanvas.height = Math.max(1, Math.round(ph / 4));
+    glowBlurCanvas.width = glowCanvas.width;
+    glowBlurCanvas.height = glowCanvas.height;
   }
 
-  function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur, crop = null) {
+  function computeRingCrop(wideBlur, includeGlowPad) {
+    const pw = webglCanvas.width;
+    const ph = webglCanvas.height;
+    const dpr = pw / Math.max(viewportW, 1);
+
+    tempProj.copy(flightGroup.position).project(camera);
+    const cx = (tempProj.x * 0.5 + 0.5) * viewportW;
+    const cy = (-tempProj.y * 0.5 + 0.5) * viewportH;
+
+    const r = 1.15 * currentScale * hoverScale;
+    const d = camera.position.distanceTo(flightGroup.position);
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const denom = Math.sqrt(Math.max(0.01, d * d - r * r));
+    const halfCss = ((r / denom) / tanHalfFov) * (viewportH / 2);
+    const pad = includeGlowPad ? Math.ceil(wideBlur * 2.5) + 12 : 16;
+    const radius = halfCss + pad;
+
+    const cssX = Math.max(0, Math.floor(cx - radius));
+    const cssY = Math.max(0, Math.floor(cy - radius));
+    const cssW = Math.max(1, Math.min(viewportW, Math.ceil(cx + radius)) - cssX);
+    const cssH = Math.max(1, Math.min(viewportH, Math.ceil(cy + radius)) - cssY);
+    const pxX = Math.max(0, Math.floor(cssX * dpr));
+    const pxY = Math.max(0, Math.floor(cssY * dpr));
+    return {
+      cssX,
+      cssY,
+      cssW,
+      cssH,
+      pxX,
+      pxY,
+      pxW: Math.max(1, Math.min(pw - pxX, Math.ceil(cssW * dpr))),
+      pxH: Math.max(1, Math.min(ph - pxY, Math.ceil(cssH * dpr))),
+    };
+  }
+
+  function renderPass(planes, targetCtx, targetCanvas, pulseFactor, tightBlur, wideBlur, crop = null, prevRect = null, enableGlow = true) {
     renderer.clippingPlanes = planes;
 
     const sx = crop ? crop.pxX : 0;
@@ -277,9 +324,14 @@ export function createRingScene(
     const destH = crop ? crop.pxH : targetCanvas.height;
 
     if (crop) {
-      // Three.js multiplies setScissor coordinates by pixelRatio internally (Y from bottom)
+      // Three.js multiplies setScissor coordinates by pixelRatio internally (Y from bottom).
+      // Add a 1 CSS px safety margin so fractional DPR never leaves an uncleared edge pixel.
+      const scX = Math.max(0, crop.cssX - 1);
+      const scY = Math.max(0, crop.cssY - 1);
+      const scW = Math.min(viewportW - scX, crop.cssW + 2);
+      const scH = Math.min(viewportH - scY, crop.cssH + 2);
       renderer.setScissorTest(true);
-      renderer.setScissor(crop.cssX, viewportH - (crop.cssY + crop.cssH), crop.cssW, crop.cssH);
+      renderer.setScissor(scX, viewportH - (scY + scH), scW, scH);
     } else {
       renderer.setScissorTest(false);
     }
@@ -288,6 +340,9 @@ export function createRingScene(
     for (const m of ringMaterials) m.colorWrite = true;
     for (const g of glowMeshes) g.visible = false;
     renderer.render(scene, camera);
+    if (prevRect) {
+      targetCtx.clearRect(prevRect.pxX, prevRect.pxY, prevRect.pxW, prevRect.pxH);
+    }
     targetCtx.clearRect(sx, sy, destW, destH);
     if (crop) {
       targetCtx.drawImage(webglCanvas, sx, sy, destW, destH, sx, sy, destW, destH);
@@ -297,7 +352,7 @@ export function createRingScene(
 
     // Pass 2: Depth-occluded emissive runes into glow buffer (desktop only;
     // mobile relies on the crisp built-in PBR emissive runes with no blur pass)
-    if (!isMobile && glowMeshes.length > 0) {
+    if (enableGlow && !isMobile && glowMeshes.length > 0) {
       for (const m of ringMaterials) m.colorWrite = false;
       for (const g of glowMeshes) g.visible = true;
       renderer.render(scene, camera);
@@ -312,15 +367,26 @@ export function createRingScene(
       for (const m of ringMaterials) m.colorWrite = true;
       for (const g of glowMeshes) g.visible = false;
 
-      // Composite tight hot ember halo + wide soft atmospheric aura
-      targetCtx.filter = `blur(${tightBlur.toFixed(1)}px)`;
+      // Blur at quarter resolution, then upscale cleanly onto the target canvas
+      const tightBlurQ = (tightBlur / 4).toFixed(2);
+      const wideBlurQ = (wideBlur / 4).toFixed(2);
+
+      // Tight hot ember halo
+      glowBlurCtx.clearRect(0, 0, gw, gh);
+      glowBlurCtx.filter = `blur(${tightBlurQ}px)`;
+      glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
+      targetCtx.filter = 'none';
       targetCtx.globalAlpha = Math.min(1, 0.72 * pulseFactor);
-      targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
+      targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
 
-      targetCtx.filter = `blur(${wideBlur.toFixed(1)}px)`;
+      // Wide soft atmospheric aura
+      glowBlurCtx.clearRect(0, 0, gw, gh);
+      glowBlurCtx.filter = `blur(${wideBlurQ}px)`;
+      glowBlurCtx.drawImage(glowCanvas, 0, 0, gw, gh, 0, 0, gw, gh);
       targetCtx.globalAlpha = Math.min(1, 0.36 * pulseFactor);
-      targetCtx.drawImage(glowCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
+      targetCtx.drawImage(glowBlurCanvas, 0, 0, gw, gh, sx, sy, destW, destH);
 
+      glowBlurCtx.filter = 'none';
       targetCtx.filter = 'none';
       targetCtx.globalAlpha = 1.0;
     }
@@ -328,6 +394,8 @@ export function createRingScene(
     if (crop) {
       renderer.setScissorTest(false);
     }
+
+    return { pxX: sx, pxY: sy, pxW: destW, pxH: destH };
   }
 
   function renderLayered() {
@@ -343,39 +411,28 @@ export function createRingScene(
 
     if (!useSplitPlanes) {
       const settledCorner = mode === 'corner' && !transitioning;
-      let crop = null;
-      if (settledCorner) {
-        const pw = webglCanvas.width;
-        const ph = webglCanvas.height;
-        const dpr = pw / Math.max(viewportW, 1);
-        const pad = 32;
-        const cssX = Math.max(0, Math.floor(cornerBox.left - pad));
-        const cssY = Math.max(0, Math.floor(cornerBox.top - pad));
-        const cssW = Math.max(1, Math.min(viewportW, Math.ceil(cornerBox.left + cornerBox.width + pad)) - cssX);
-        const cssH = Math.max(1, Math.min(viewportH, Math.ceil(cornerBox.top + cornerBox.height + pad)) - cssY);
-        const pxX = Math.max(0, Math.floor(cssX * dpr));
-        const pxY = Math.max(0, Math.floor(cssY * dpr));
-        crop = {
-          cssX,
-          cssY,
-          cssW,
-          cssH,
-          pxX,
-          pxY,
-          pxW: Math.max(1, Math.min(pw - pxX, Math.ceil(cssW * dpr))),
-          pxH: Math.max(1, Math.min(ph - pxY, Math.ceil(cssH * dpr))),
-        };
-        if (!cornerClearedFull) {
-          frontCtx.clearRect(0, 0, pw, ph);
-          backCtx.clearRect(0, 0, pw, ph);
-          cornerClearedFull = true;
-        }
-      } else {
-        backCtx.clearRect(0, 0, backCanvas.width, backCanvas.height);
+      const enableGlow = !isMobile && !settledCorner;
+      if (lastBackRect) {
+        backCtx.clearRect(lastBackRect.pxX, lastBackRect.pxY, lastBackRect.pxW, lastBackRect.pxH);
+        lastBackRect = null;
       }
-      renderPass([], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur, crop);
+      const crop = computeRingCrop(wideBlur, enableGlow);
+      lastFrontRect = renderPass(
+        [NO_CLIP_PLANE],
+        frontCtx,
+        frontCanvas,
+        currentPulse,
+        tightBlur,
+        wideBlur,
+        crop,
+        lastFrontRect,
+        enableGlow
+      );
       return;
     }
+
+    const enableGlow = !isMobile;
+    const crop = computeRingCrop(wideBlur, enableGlow);
 
     camDir.copy(camera.position).normalize();
     negCamDir.copy(camDir).negate();
@@ -383,11 +440,31 @@ export function createRingScene(
     // Front half (closer to camera than ring center) -> frontCanvas (above text)
     frontPlane.setFromNormalAndCoplanarPoint(camDir, flightGroup.position);
     frontPlane.constant += 0.002;
-    renderPass([frontPlane], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur);
+    lastFrontRect = renderPass(
+      [frontPlane],
+      frontCtx,
+      frontCanvas,
+      currentPulse,
+      tightBlur,
+      wideBlur,
+      crop,
+      lastFrontRect,
+      enableGlow
+    );
 
     // Back half (farther from camera than ring center) -> backCanvas (behind text)
     backPlane.setFromNormalAndCoplanarPoint(negCamDir, flightGroup.position);
-    renderPass([backPlane], backCtx, backCanvas, currentPulse, tightBlur, wideBlur);
+    lastBackRect = renderPass(
+      [backPlane],
+      backCtx,
+      backCanvas,
+      currentPulse,
+      tightBlur,
+      wideBlur,
+      crop,
+      lastBackRect,
+      enableGlow
+    );
   }
 
   function setMode(nextMode, { animate = true } = {}) {
@@ -435,7 +512,7 @@ export function createRingScene(
     transitioning = true;
     transitionProgress = 0;
     transitionStartTime = elapsed;
-    cornerClearedFull = false;
+    cornerFrameAccum = 0;
   }
 
   function setHover(isHovered) {
@@ -502,6 +579,15 @@ export function createRingScene(
     if (controls.enabled && !transitioning) {
       controls.update();
     }
+
+    if (mode === 'corner' && !transitioning && !hovered) {
+      cornerFrameAccum += delta;
+      if (cornerFrameAccum < 1 / 40) return;
+      cornerFrameAccum = 0;
+    } else {
+      cornerFrameAccum = 0;
+    }
+
     renderLayered();
   }
 
