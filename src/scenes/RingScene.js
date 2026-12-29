@@ -339,8 +339,7 @@ export function createRingScene(
     const tightBlur = Math.max(1.5, 8 * scaleRatio);
     const wideBlur = Math.max(4, 20 * scaleRatio);
 
-    const useSplitPlanes =
-      mode === 'hero' && (!transitioning || transitionProgress > 0.65);
+    const useSplitPlanes = mode === 'hero';
 
     if (!useSplitPlanes) {
       const settledCorner = mode === 'corner' && !transitioning;
@@ -381,12 +380,13 @@ export function createRingScene(
     camDir.copy(camera.position).normalize();
     negCamDir.copy(camDir).negate();
 
-    // Front half (closer to camera than origin) -> frontCanvas (above text)
-    frontPlane.set(camDir, 0.002);
+    // Front half (closer to camera than ring center) -> frontCanvas (above text)
+    frontPlane.setFromNormalAndCoplanarPoint(camDir, flightGroup.position);
+    frontPlane.constant += 0.002;
     renderPass([frontPlane], frontCtx, frontCanvas, currentPulse, tightBlur, wideBlur);
 
-    // Back half (farther from camera than origin) -> backCanvas (behind text)
-    backPlane.set(negCamDir, 0);
+    // Back half (farther from camera than ring center) -> backCanvas (behind text)
+    backPlane.setFromNormalAndCoplanarPoint(negCamDir, flightGroup.position);
     renderPass([backPlane], backCtx, backCanvas, currentPulse, tightBlur, wideBlur);
   }
 
