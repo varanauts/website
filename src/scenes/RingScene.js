@@ -39,10 +39,10 @@ const GLOW_FRAGMENT_SHADER = `
 const DEFAULT_CAM_POS = new THREE.Vector3(0, 0, 4.1);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
 const IDENTITY_QUAT = new THREE.Quaternion();
-const TRANSITION_DURATION = 0.55;
+const TRANSITION_DURATION = 0.4;
 
-function easeInOutCubic(t) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function easeOutQuart(t) {
+  return 1 - Math.pow(1 - t, 4);
 }
 
 /**
@@ -386,7 +386,7 @@ export function createRingScene(
     if (transitioning) {
       const rawT = Math.min(1, (elapsed - transitionStartTime) / TRANSITION_DURATION);
       transitionProgress = rawT;
-      const eased = easeInOutCubic(rawT);
+      const eased = easeOutQuart(rawT);
       const target = getTargetForMode(mode);
 
       currentX = THREE.MathUtils.lerp(startX, target.x, eased);
