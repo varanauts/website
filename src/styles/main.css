@@ -83,6 +83,10 @@ body[data-ring-mode='corner'] {
    Persistent Top-Center Text-Only Navbar
    ========================================================================== */
 
+.page-content {
+  position: relative;
+}
+
 .site-nav {
   position: absolute;
   top: calc(14px + env(safe-area-inset-top, 0px));
@@ -400,9 +404,9 @@ body[data-ring-mode='corner'] {
 
 @media (max-width: 640px) {
   .site-nav {
-    position: fixed;
+    position: absolute;
     top: auto;
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--nav-bottom-offset, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     gap: 0;
     padding: 0;
   }
@@ -418,7 +422,7 @@ body[data-ring-mode='corner'] {
 
   .ring-home-link {
     top: auto;
-    bottom: calc(13px + env(safe-area-inset-bottom, 0px) + var(--nav-bottom-offset, 0px));
+    bottom: calc(13px + env(safe-area-inset-bottom, 0px));
     left: 18px;
     width: 36px;
     height: 36px;

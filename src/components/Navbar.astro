@@ -86,20 +86,8 @@ const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
     });
   }
 
-  function updateMobileNavOffset() {
-    const footer = document.querySelector<HTMLElement>('.site-footer');
-    if (!footer || window.innerWidth > 640) {
-      document.documentElement.style.setProperty('--nav-bottom-offset', '0px');
-      return;
-    }
-    const vh = window.visualViewport?.height ?? window.innerHeight;
-    const overlap = Math.max(0, vh - footer.getBoundingClientRect().top);
-    document.documentElement.style.setProperty('--nav-bottom-offset', `${overlap}px`);
-  }
-
   updateActiveNav();
   updateFloatingNav();
-  updateMobileNavOffset();
   if (!window.__varanautNavBound) {
     window.__varanautNavBound = true;
     document.addEventListener('astro:before-preparation', (event: Event) => {
@@ -111,25 +99,12 @@ const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
     document.addEventListener('astro:after-swap', () => {
       updateActiveNav();
       updateFloatingNav();
-      updateMobileNavOffset();
     });
     document.addEventListener('astro:page-load', () => {
       updateActiveNav();
       updateFloatingNav();
-      updateMobileNavOffset();
     });
-    window.addEventListener(
-      'scroll',
-      () => {
-        updateFloatingNav();
-        updateMobileNavOffset();
-      },
-      { passive: true }
-    );
-    window.addEventListener('resize', () => {
-      updateFloatingNav();
-      updateMobileNavOffset();
-    });
-    window.visualViewport?.addEventListener('resize', updateMobileNavOffset);
+    window.addEventListener('scroll', updateFloatingNav, { passive: true });
+    window.addEventListener('resize', updateFloatingNav);
   }
 </script>

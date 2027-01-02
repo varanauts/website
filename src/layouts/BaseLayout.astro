@@ -52,9 +52,11 @@ const ogImageUrl = new URL('/og-icon.png', siteOrigin).toString();
     <ClientRouter />
   </head>
   <body data-ring-mode={ringMode}>
-    <Navbar />
     <RingStage mode={ringMode} />
-    <slot />
+    <div class="page-content">
+      <Navbar />
+      <slot />
+    </div>
     <Footer />
   </body>
 </html>
