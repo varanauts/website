@@ -1,6 +1,6 @@
 ---
 interface Props {
-  mode?: 'hero' | 'corner';
+  mode?: 'hero' | 'inline' | 'corner';
 }
 
 const { mode = 'hero' } = Astro.props;
@@ -34,7 +34,7 @@ const { mode = 'hero' } = Astro.props;
 <script>
   import { createRingScene } from '../scenes/RingScene.js';
 
-  type RingMode = 'hero' | 'corner';
+  type RingMode = 'hero' | 'inline' | 'corner';
   type RingSceneHandle = {
     start: () => void;
     stop: () => void;
@@ -51,7 +51,27 @@ const { mode = 'hero' } = Astro.props;
   }
 
   function getTargetMode(): RingMode {
-    return document.body?.dataset.ringMode === 'corner' ? 'corner' : 'hero';
+    const mode = document.body?.dataset.ringMode;
+    if (mode === 'corner' || mode === 'inline') return mode;
+    return 'hero';
+  }
+
+  function bindInlineSlotHover() {
+    const slot = document.querySelector<HTMLElement>('[data-ring-slot]');
+    if (!slot || slot.dataset.hoverBound) return;
+    slot.dataset.hoverBound = 'true';
+    slot.addEventListener('mouseenter', () => {
+      window.__varanautRingScene?.setHover(true);
+    });
+    slot.addEventListener('mouseleave', () => {
+      window.__varanautRingScene?.setHover(false);
+    });
+    slot.addEventListener('focus', () => {
+      window.__varanautRingScene?.setHover(true);
+    });
+    slot.addEventListener('blur', () => {
+      window.__varanautRingScene?.setHover(false);
+    });
   }
 
   function syncRingStage(animate = false) {
@@ -61,12 +81,11 @@ const { mode = 'hero' } = Astro.props;
 
     const nextMode = getTargetMode();
     stage.dataset.mode = nextMode;
+    bindInlineSlotHover();
 
     if (scene) {
+      scene.setHover(false);
       scene.setMode(nextMode, { animate });
-      if (nextMode === 'hero') {
-        scene.setHover(false);
-      }
     }
   }
 
@@ -117,6 +136,8 @@ const { mode = 'hero' } = Astro.props;
         window.__varanautRingScene?.setHover(false);
       });
     }
+
+    bindInlineSlotHover();
 
     if (!window.__varanautRingListenersBound) {
       window.__varanautRingListenersBound = true;
