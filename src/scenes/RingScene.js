@@ -39,7 +39,7 @@ const GLOW_FRAGMENT_SHADER = `
 const DEFAULT_CAM_POS = new THREE.Vector3(0, 0, 4.1);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
 const IDENTITY_QUAT = new THREE.Quaternion();
-const TRANSITION_DURATION = 0.4;
+const TRANSITION_DURATION = 0.15;
 
 const isMobileViewport = () =>
   typeof window !== 'undefined' &&
@@ -157,7 +157,7 @@ export function createRingScene(
   let elapsed = 0;
   let currentPulse = 1.0;
 
-  let mode = initialMode === 'corner' ? 'corner' : 'hero';
+  let mode = initialMode === 'corner' || initialMode === 'inline' ? initialMode : 'hero';
   let hovered = false;
   let hoverScale = 1.0;
   let isMobile = isMobileViewport();
@@ -176,6 +176,9 @@ export function createRingScene(
 
   // Target transforms for each mode
   let heroScale = 1.0;
+  let inlineBaseX = 0;
+  let inlineBaseY = 0;
+  let inlineScale = 0.14;
   let cornerX = 0;
   let cornerY = 0;
   let cornerScale = 0.12;
@@ -229,13 +232,40 @@ export function createRingScene(
     cornerX = ndcX * (visWidth / 2);
     cornerY = ndcY * (visHeight / 2);
     cornerScale = (cornerBox.width * 0.88 * (visHeight / viewportH)) / 2.01;
+
+    const slotEl = document.querySelector('[data-ring-slot]');
+    const slotRect = slotEl?.getBoundingClientRect();
+    if (slotRect && slotRect.width > 0 && slotRect.height > 0) {
+      const scx = slotRect.left + slotRect.width / 2;
+      const scy = slotRect.top + window.scrollY + slotRect.height / 2;
+      const slotNdcX = (scx / viewportW) * 2 - 1;
+      const slotNdcY = -(scy / viewportH) * 2 + 1;
+      inlineBaseX = slotNdcX * (visWidth / 2);
+      inlineBaseY = slotNdcY * (visHeight / 2);
+      const targetDiameterPx = Math.max(slotRect.height * 1.15, slotRect.width * 0.9);
+      inlineScale = (targetDiameterPx * (visHeight / viewportH)) / 2.01;
+    }
   }
 
   function getTargetForMode(m) {
     if (m === 'corner') {
       return { x: cornerX, y: cornerY, scale: cornerScale };
     }
+    if (m === 'inline') {
+      return { x: inlineBaseX, y: inlineBaseY, scale: inlineScale };
+    }
     return { x: 0, y: 0, scale: heroScale };
+  }
+
+  function syncCanvasScrollTransform() {
+    if (mode === 'hero' || mode === 'inline') {
+      const t = `translate3d(0, ${-window.scrollY}px, 0)`;
+      backCanvas.style.transform = t;
+      frontCanvas.style.transform = t;
+    } else {
+      backCanvas.style.transform = '';
+      frontCanvas.style.transform = '';
+    }
   }
 
   function snapToMode(m) {
@@ -496,7 +526,7 @@ export function createRingScene(
   }
 
   function setMode(nextMode, { animate = true } = {}) {
-    const resolved = nextMode === 'corner' ? 'corner' : 'hero';
+    const resolved = nextMode === 'corner' || nextMode === 'inline' ? nextMode : 'hero';
     computeTargets();
 
     if (resolved === mode) {
@@ -509,7 +539,7 @@ export function createRingScene(
     // When leaving hero mode, bake the orbited camera rotation into orbitGroup
     // and snap the camera back to default so the ring flies in a direct line
     // and smoothly slerps back to its canonical angle with zero visual pop.
-    if (resolved === 'corner') {
+    if (mode === 'hero' && resolved !== 'hero') {
       camera.updateMatrixWorld();
       tempInvCamQuat.copy(camera.quaternion).invert();
       orbitGroup.quaternion.premultiply(tempInvCamQuat);
@@ -523,6 +553,7 @@ export function createRingScene(
 
     mode = resolved;
     controls.enabled = mode === 'hero';
+    syncCanvasScrollTransform();
 
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -572,24 +603,31 @@ export function createRingScene(
         orbitGroup.quaternion.copy(IDENTITY_QUAT);
         snapToMode(mode);
       }
+    } else {
+      const target = getTargetForMode(mode);
+      currentX = target.x;
+      currentY = target.y;
+      currentScale = target.scale;
     }
 
-    // Smooth corner hover scale
-    const desiredHoverScale = mode === 'corner' && hovered ? 1.12 : 1.0;
+    const interactiveSmallMode = mode === 'corner' || mode === 'inline';
+
+    // Smooth hover scale for compact interactive modes
+    const desiredHoverScale = interactiveSmallMode && hovered ? 1.12 : 1.0;
     hoverScale += (desiredHoverScale - hoverScale) * Math.min(1, delta * 12);
 
-    // Organic breathing ember pulse (slightly brighter on corner hover)
-    const hoverBoost = mode === 'corner' && hovered ? 1.18 : 1.0;
+    // Organic breathing ember pulse (slightly brighter on hover)
+    const hoverBoost = interactiveSmallMode && hovered ? 1.18 : 1.0;
     currentPulse =
       (0.88 + 0.12 * Math.sin(elapsed * 2.1) + 0.04 * Math.sin(elapsed * 4.7)) *
       hoverBoost;
 
     if (ring) {
-      const spinSpeed = mode === 'corner' && hovered ? 1.45 : 0.65;
+      const spinSpeed = interactiveSmallMode && hovered ? 1.45 : 0.65;
       ring.rotation.y += delta * spinSpeed;
     }
 
-    const bobAmp = mode === 'corner' ? 0.015 : 0.03;
+    const bobAmp = mode === 'hero' ? 0.03 : 0.015;
     const bob = Math.sin(elapsed * 1.2) * bobAmp * currentScale;
     flightGroup.position.set(currentX, currentY + bob, 0);
     flightGroup.scale.setScalar(currentScale * hoverScale);
@@ -651,8 +689,16 @@ export function createRingScene(
   }
   window.visualViewport?.addEventListener('resize', resize);
   window.addEventListener('resize', resize);
+  window.addEventListener('scroll', syncCanvasScrollTransform, { passive: true });
   document.addEventListener('visibilitychange', handleVisibilityChange);
   resize();
+  syncCanvasScrollTransform();
+  document.fonts?.ready?.then(() => {
+    if (!disposed) {
+      computeTargets();
+      if (!transitioning) snapToMode(mode);
+    }
+  });
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   loadRing(undefined, isMobile ? Math.min(4, maxAniso) : maxAniso)
@@ -721,7 +767,10 @@ export function createRingScene(
     resizeObserver?.disconnect();
     window.visualViewport?.removeEventListener('resize', resize);
     window.removeEventListener('resize', resize);
+    window.removeEventListener('scroll', syncCanvasScrollTransform);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
+    backCanvas.style.transform = '';
+    frontCanvas.style.transform = '';
     for (const g of glowMeshes) {
       g.material.dispose();
     }

@@ -2,11 +2,6 @@
 const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
 ---
 
-<div
-  class="site-nav-backdrop"
-  aria-hidden="true"
-  transition:persist="site-nav-backdrop"
-></div>
 <nav class="site-nav" aria-label="Primary" transition:persist="site-nav">
   <a
     href="/mission"
@@ -21,6 +16,34 @@ const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
     class:list={['site-nav__link', { 'is-active': currentPath === '/join-us' }]}
     aria-current={currentPath === '/join-us' ? 'page' : undefined}
     data-nav-path="/join-us"
+  >
+    Join Us
+  </a>
+</nav>
+
+<nav
+  class="site-nav-floating"
+  data-visible="false"
+  aria-label="Floating navigation"
+  aria-hidden="true"
+  transition:persist="site-nav-floating"
+>
+  <a
+    href="/mission"
+    class:list={['site-nav__link', { 'is-active': currentPath === '/mission' }]}
+    aria-current={currentPath === '/mission' ? 'page' : undefined}
+    data-nav-path="/mission"
+    tabindex="-1"
+  >
+    Mission
+  </a>
+  <span class="site-nav__divider" aria-hidden="true"></span>
+  <a
+    href="/join-us"
+    class:list={['site-nav__link', { 'is-active': currentPath === '/join-us' }]}
+    aria-current={currentPath === '/join-us' ? 'page' : undefined}
+    data-nav-path="/join-us"
+    tabindex="-1"
   >
     Join Us
   </a>
@@ -48,7 +71,35 @@ const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
     });
   }
 
+  function updateFloatingNav() {
+    const floatingNav = document.querySelector<HTMLElement>('.site-nav-floating');
+    if (!floatingNav) return;
+    const isVisible = window.innerWidth > 640 && window.scrollY > 60;
+    floatingNav.dataset.visible = isVisible ? 'true' : 'false';
+    if (isVisible) {
+      floatingNav.removeAttribute('aria-hidden');
+    } else {
+      floatingNav.setAttribute('aria-hidden', 'true');
+    }
+    floatingNav.querySelectorAll<HTMLAnchorElement>('.site-nav__link').forEach((link) => {
+      link.tabIndex = isVisible ? 0 : -1;
+    });
+  }
+
+  function updateMobileNavOffset() {
+    const footer = document.querySelector<HTMLElement>('.site-footer');
+    if (!footer || window.innerWidth > 640) {
+      document.documentElement.style.setProperty('--nav-bottom-offset', '0px');
+      return;
+    }
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const overlap = Math.max(0, vh - footer.getBoundingClientRect().top);
+    document.documentElement.style.setProperty('--nav-bottom-offset', `${overlap}px`);
+  }
+
   updateActiveNav();
+  updateFloatingNav();
+  updateMobileNavOffset();
   if (!window.__varanautNavBound) {
     window.__varanautNavBound = true;
     document.addEventListener('astro:before-preparation', (event: Event) => {
@@ -57,7 +108,28 @@ const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
         updateActiveNav(to.pathname);
       }
     });
-    document.addEventListener('astro:after-swap', () => updateActiveNav());
-    document.addEventListener('astro:page-load', () => updateActiveNav());
+    document.addEventListener('astro:after-swap', () => {
+      updateActiveNav();
+      updateFloatingNav();
+      updateMobileNavOffset();
+    });
+    document.addEventListener('astro:page-load', () => {
+      updateActiveNav();
+      updateFloatingNav();
+      updateMobileNavOffset();
+    });
+    window.addEventListener(
+      'scroll',
+      () => {
+        updateFloatingNav();
+        updateMobileNavOffset();
+      },
+      { passive: true }
+    );
+    window.addEventListener('resize', () => {
+      updateFloatingNav();
+      updateMobileNavOffset();
+    });
+    window.visualViewport?.addEventListener('resize', updateMobileNavOffset);
   }
 </script>

@@ -5,18 +5,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <BaseLayout
   title="Join Us"
   description="Join Varanaut."
-  ringMode="corner"
+  ringMode="inline"
 >
-  <div class="page-layout page-layout--join-us">
-    <main class="page-shell">
-      <section class="page-section page-section--header">
-        <h1 class="page-shell__title">Join Us</h1>
-      </section>
-      <section class="page-section">
-        <div class="page-shell__body">
-          <p>Coming soon.</p>
-        </div>
-      </section>
-    </main>
-  </div>
+  <main class="hero-stage hero-stage--coming-soon">
+    <h1 class="brand-title coming-soon-title" aria-label="Coming Soon">
+      <span aria-hidden="true">Coming S</span><a
+        href="/"
+        class="ring-letter-slot"
+        data-ring-slot
+        aria-label="Return to Varanaut home"
+      ></a><span aria-hidden="true">on</span>
+    </h1>
+  </main>
 </BaseLayout>

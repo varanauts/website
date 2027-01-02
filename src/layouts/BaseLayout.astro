@@ -4,11 +4,12 @@ import '../styles/main.css';
 import { ClientRouter } from 'astro:transitions';
 import Navbar from '../components/Navbar.astro';
 import RingStage from '../components/RingStage.astro';
+import Footer from '../components/Footer.astro';
 
 interface Props {
   title?: string;
   description?: string;
-  ringMode?: 'hero' | 'corner';
+  ringMode?: 'hero' | 'inline' | 'corner';
 }
 
 const {
@@ -35,5 +36,6 @@ const {
     <Navbar />
     <RingStage mode={ringMode} />
     <slot />
+    <Footer />
   </body>
 </html>
